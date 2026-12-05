@@ -17,7 +17,6 @@ const playhead = byId('playhead');
 const playheadContext = playhead.getContext('2d');
 const replayPanel = byId('replay');
 const tooltip = byId('tooltip');
-const useStaffing = byId('apply-staffing');
 const timeline = byId('timeline');
 const colors = { a: '#ff947d', b: '#80ebcd' };
 const fills = { a: ['#ff8c7660', '#f2685716'], b: ['#80ebcd4f', '#72debc12'] };
@@ -27,10 +26,20 @@ const presets = {
   workshop: { ...defaults, pattern: 'late', guests: 75, window: 25, seconds: 30, target: 3, desksA: 1, desksB: 2 },
 };
 const storageKey = 'doors-open-v1';
+const progressKey = 'doors-open-journey-v1';
 const formatNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const wizard = byId('wizard');
+const report = byId('result-screen');
+const forecastDetails = byId('forecast-details');
+const phases = [...wizard.querySelectorAll('[data-question]')];
+const phaseButtons = [...document.querySelectorAll('[data-phase]')];
+const formError = byId('form-error');
 
-let settings = readSettings();
+const sharedSettings = readSharedSettings();
+let settings = sharedSettings ?? readSettings();
+let { current: currentPhase, highest: furthestPhase } = sharedSettings
+  ? { current: phases.length, highest: phases.length } : readProgress();
 let result;
 let mode = 'queue';
 let time = 0;
@@ -39,7 +48,6 @@ let inspection = null;
 let geometry;
 let chartSize;
 let queueSeries;
-let arrivalFrame = 0;
 let plotVisible = false;
 let outgoingChart = null;
 let pointerFrame = 0;
@@ -63,11 +71,7 @@ const weightControls = defaults.weights.map((weight, index) => {
     weights[index] = input.valueAsNumber;
     if (weights.every((value) => value === 0)) weights[index] = 1;
     settings.weights = weights;
-    updateDesigner();
-    if (!arrivalFrame) arrivalFrame = requestAnimationFrame(() => {
-      arrivalFrame = 0;
-      render(false);
-    });
+    render();
   });
   return { input, share, caption };
 });
@@ -93,20 +97,44 @@ function normalizeSettings(previous) {
   return saved;
 }
 
-function readSettings() {
+function readSharedSettings() {
   const shared = new URLSearchParams(location.hash.slice(1)).get('scenario');
   if (shared && shared.length < 1000) {
     try {
       const entry = JSON.parse(shared);
-      if (entry?.version === 1) return normalizeSettings(entry.settings);
+      if (entry?.version === 1 && entry.settings && typeof entry.settings === 'object') return normalizeSettings(entry.settings);
     } catch {
       // Corrupt or incompatible links fall back to the last local scenario.
     }
   }
+  return null;
+}
+
+function readSettings() {
   try {
     return normalizeSettings(JSON.parse(localStorage.getItem(storageKey)));
   } catch {
     return { ...defaults };
+  }
+}
+
+function readProgress() {
+  try {
+    const progress = JSON.parse(localStorage.getItem(progressKey));
+    if (Number.isInteger(progress?.current) && Number.isInteger(progress.highest) && progress.current >= 0
+      && progress.current <= progress.highest && progress.highest <= phases.length) return progress;
+  } catch {
+    // The first step is always an available starting point.
+  }
+  return { current: 0, highest: 0 };
+}
+
+function saveProgress() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(settings));
+    localStorage.setItem(progressKey, JSON.stringify({ current: currentPhase, highest: furthestPhase }));
+  } catch {
+    // The planner works without browser storage.
   }
 }
 
@@ -153,8 +181,8 @@ function staffingCopy() {
   const { staffing, maxDesks, busyStaffing } = result;
   const target = minutes(settings.target);
   const buffer = settings.stress ? '' : busyStaffing
-    ? `Busy-day estimate · ${desks(busyStaffing.desks)} to meet the same target`
-    : `Busy-day estimate · More than ${maxDesks} desks needed`;
+    ? `If turnout is 20% higher and check-ins take 25% longer, plan for ${desks(busyStaffing.desks)}.`
+    : `If turnout is 20% higher and check-ins take 25% longer, more than ${maxDesks} desks would be needed.`;
   if (!staffing) return {
     title: `More than ${maxDesks} desks needed`,
     detail: `Try spreading arrivals or shortening check-in to reach your ${target} wait target.`,
@@ -162,41 +190,85 @@ function staffingCopy() {
   };
   return {
     title: `Plan for ${desks(staffing.desks)}`,
-    detail: `Fewest permanent desks that meet your ${target} target. Estimated P90 wait is ${minutes(staffing.p90)}.`,
+    detail: `That’s the fewest permanent desks that meet your ${target} target. Give each desk one volunteer and use a shared line.`,
     buffer,
   };
 }
 
-function updateHighlights(animate) {
-  const { planA, planB, staffing, maxDesks } = result;
-  const waitDifference = planA.p90 - planB.p90;
-  const queueDifference = planA.peak - planB.peak;
-  byId('highlight-wait-label').textContent = waitDifference >= 0 ? 'Wait time saved' : 'Extra wait in Plan B';
-  setAnimatedText('highlight-wait', minutes(Math.abs(waitDifference)), animate);
-  byId('highlight-wait-detail').textContent = 'Plan B vs. Plan A · P90';
-  setAnimatedText('highlight-queue', formatNumber.format(planB.peak), animate, 42);
-  byId('highlight-queue-detail').textContent = queueDifference === 0 ? 'Same peak as Plan A'
-    : `${formatNumber.format(Math.abs(queueDifference))} ${queueDifference > 0 ? 'fewer' : 'more'} than Plan A`;
-  setAnimatedText('highlight-staff', staffing ? desks(staffing.desks) : `>${maxDesks} desks`, animate, 84);
-  byId('highlight-staff-detail').textContent = `For a ${minutes(settings.target)} P90 target`;
-  const active = JSON.stringify(settings);
-  presetButtons.forEach((button) => {
-    button.setAttribute('aria-pressed', String(active === JSON.stringify(presets[button.dataset.scenario])));
+function updateOutcome() {
+  const { planA, planB } = result;
+  const meetsA = planA.p90 <= settings.target;
+  const meetsB = planB.p90 <= settings.target;
+  let title = 'Both plans meet your wait target.';
+  if (!meetsA && !meetsB) title = 'Both plans need more capacity.';
+  else if (meetsA !== meetsB) title = `Plan ${meetsA ? 'A' : 'B'} meets your wait target.`;
+  byId('results-title').textContent = title;
+  const optionA = desks(planA.desks);
+  const optionB = `${desks(planB.desks)}${settings.surge ? ' plus a surge desk' : ''}`;
+  byId('result-summary').textContent = `In the simulation, 9 in 10 guests wait ${minutes(planA.p90)} or less with Plan A (${optionA}) and ${minutes(planB.p90)} or less with Plan B (${optionB}). Your target is ${minutes(settings.target)}.`;
+
+  const focusOnB = meetsA !== meetsB ? meetsB : meetsA
+    ? planB.desks + Number(settings.surge) < planA.desks : planB.p90 < planA.p90;
+  const focusPlan = focusOnB ? planB : planA;
+  const focusLabel = focusOnB ? 'Plan B' : 'Plan A';
+  byId('peak-title').textContent = focusPlan.peak ? 'Prepare for the busiest moment' : 'The line stays clear in this estimate';
+  byId('peak-detail').textContent = focusPlan.peak
+    ? `${focusLabel} reaches about ${formatNumber.format(focusPlan.peak)} ${focusPlan.peak === 1 ? 'guest' : 'guests'} waiting at ${minutes(focusPlan.peakTime)} after doors open.`
+    : `Guests begin check-in as they arrive in ${focusLabel}.`;
+}
+
+function enterPhase(next, { focus = true } = {}) {
+  stopReplay();
+  clearFormError();
+  currentPhase = next;
+  const onReport = next === phases.length;
+  wizard.hidden = onReport;
+  report.hidden = !onReport;
+  forecastDetails.open = false;
+  phases.forEach((phase, index) => { phase.hidden = index !== next; });
+  phaseButtons.forEach((button, index) => {
+    button.disabled = index > furthestPhase;
+    if (index === next) button.setAttribute('aria-current', 'step');
+    else button.removeAttribute('aria-current');
+    button.dataset.done = String(index < furthestPhase && index !== next);
+  });
+  byId('phase-status').textContent = onReport ? '' : `Step ${next + 1} of ${phases.length}`;
+  byId('previous-step').hidden = next === 0;
+  byId('continue-label').textContent = next === phases.length - 1 ? 'See my check-in plan' : 'Continue';
+  render();
+  if (focus) {
+    const heading = onReport ? byId('results-title') : phases[next].querySelector('h2');
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+  }
+}
+
+function clearFormError() {
+  const input = wizard.querySelector('[aria-invalid="true"]');
+  input?.removeAttribute('aria-invalid');
+  input?.removeAttribute('aria-describedby');
+  formError.hidden = true;
+}
+
+function invalidNumber(phase) {
+  return [...phases[phase].querySelectorAll('input[type="number"]')].find((input) => {
+    return !input.closest('#surge-fields[hidden]') && !input.validity.valid;
   });
 }
 
-function setAnimatedText(id, value, animate = false, delay = 0) {
+function showFormError(input) {
+  clearFormError();
+  formError.textContent = `Enter a whole number from ${input.min} to ${input.max}.`;
+  formError.hidden = false;
+  input.setAttribute('aria-invalid', 'true');
+  input.setAttribute('aria-describedby', 'form-error');
+  input.focus();
+}
+
+function updateText(id, value) {
   const element = byId(id);
   const next = String(value);
-  if (element.textContent === next) return;
-  element.textContent = next;
-  if (!animate || reducedMotion.matches) return;
-  element.getAnimations().forEach((animation) => animation.cancel());
-  element.animate([{ opacity: .5, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }], {
-    duration: 260,
-    delay,
-    easing: 'cubic-bezier(.16,.8,.29,1)',
-  });
+  if (element.textContent !== next) element.textContent = next;
 }
 
 function clearChartTransition() {
@@ -225,8 +297,21 @@ function fadeChart(ghost) {
   motion.finished.then(remove, remove);
 }
 
-function render(animate = true) {
-  const ghost = captureChart(animate);
+function render() {
+  byId('pattern-note').textContent = patterns[settings.pattern].note;
+  updateDesigner();
+  byId('surge-fields').hidden = !settings.surge;
+  stepButtons.forEach((button) => {
+    const { input, step } = button.dataset;
+    button.disabled = !validNumber(input, settings[input] + Number(step));
+  });
+  const activePreset = JSON.stringify(settings);
+  presetButtons.forEach((button) => {
+    button.setAttribute('aria-pressed', String(activePreset === JSON.stringify(presets[button.dataset.scenario])));
+  });
+  saveProgress();
+  if (report.hidden) return;
+
   stopReplay();
   result = compare(settings);
   queueSeries = ['planA', 'planB'].map((key) => {
@@ -239,9 +324,6 @@ function render(animate = true) {
     if (plan.peak > 0) points.push([plan.peakTime, plan.peak]);
     return points.sort(([first], [second]) => first - second);
   });
-  byId('pattern-note').textContent = patterns[settings.pattern].note;
-  updateDesigner();
-  byId('surge-fields').hidden = !settings.surge;
   byId('surge-key').hidden = !settings.surge;
   byId('surge-insight').hidden = !settings.surge;
   if (result.surgeImpact) {
@@ -251,8 +333,8 @@ function render(animate = true) {
       ? `Cuts Plan B’s 90th-percentile wait by ${minutes(waitSaved)} with ${minutes(settings.surgeLength)} of extra staffing.`
       : 'This shift leaves the 90th-percentile wait unchanged. Try moving it closer to the queue peak.';
   }
-  byId('scenario-caption').textContent = `${formatNumber.format(result.effective.guests)} guests · ${minutes(settings.window)} arrival window${settings.stress ? ' · Stress test' : ''}`;
-  updateHighlights(animate);
+  byId('scenario-caption').textContent = `${formatNumber.format(result.effective.guests)} guests · ${patterns[settings.pattern].name} · ${minutes(settings.window)} arrival window · ${formatNumber.format(result.effective.seconds)} sec per check-in${settings.stress ? ' · Stress test' : ''}`;
+  updateOutcome();
   for (const [side, plan] of [['a', result.planA], ['b', result.planB]]) {
     byId(`wait-${side}`).textContent = minutes(plan.p90);
     byId(`queue-${side}`).textContent = formatNumber.format(plan.peak);
@@ -263,28 +345,11 @@ function render(animate = true) {
   byId('staff-title').textContent = title;
   byId('staff-detail').textContent = detail;
   byId('staff-buffer').textContent = buffer;
-  useStaffing.hidden = !result.staffing || result.staffing.desks === settings.desksB;
-  const targetChip = byId('ticket-target');
-  const onTarget = result.planB.p90 <= settings.target;
-  byId('ticket-plan').textContent = `Plan B · ${desks(settings.desksB)}${settings.surge ? ' + surge' : ''}`;
-  setAnimatedText('ticket-wait', minutes(result.planB.p90), animate);
-  targetChip.textContent = `${onTarget ? 'Meets' : 'Above'} ${minutes(settings.target)} target`;
-  targetChip.dataset.state = onTarget ? 'on' : 'over';
-  stepButtons.forEach((button) => {
-    const { input, step } = button.dataset;
-    button.disabled = !validNumber(input, settings[input] + Number(step));
-  });
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(settings));
-  } catch {
-    // The simulator remains usable when settings cannot be saved.
-  }
   inspection = null;
   tooltip.hidden = true;
   timeline.max = result.duration;
   drawChart();
   setTime(0);
-  fadeChart(ghost);
 }
 
 function axisStep(peak) {
@@ -295,7 +360,9 @@ function axisStep(peak) {
 
 function resizeChart() {
   clearChartTransition();
-  chartSize = chart.getBoundingClientRect();
+  const size = chart.getBoundingClientRect();
+  if (size.width === 0 || size.height === 0) return;
+  chartSize = size;
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
   chart.width = playhead.width = Math.round(chartSize.width * ratio);
   chart.height = playhead.height = Math.round(chartSize.height * ratio);
@@ -501,9 +568,9 @@ function setTime(nextTime) {
   const elapsed = time === 0 ? 'Doors open' : `${minutes(time)} elapsed`;
   const countA = queueAt(result.planA.queue, time);
   const countB = queueAt(result.planB.queue, time);
-  setAnimatedText('elapsed', elapsed);
-  setAnimatedText('replay-a', countA);
-  setAnimatedText('replay-b', countB);
+  updateText('elapsed', elapsed);
+  updateText('replay-a', countA);
+  updateText('replay-b', countB);
   const description = `${elapsed}. Plan A: ${countA} waiting. Plan B: ${countB} waiting.`;
   if (timeline.getAttribute('aria-valuetext') !== description) timeline.setAttribute('aria-valuetext', description);
   drawPlayhead();
@@ -621,11 +688,39 @@ async function copyScenario() {
 for (const input of inputs) {
   input.addEventListener('input', () => {
     if (!validNumber(input.id, input.valueAsNumber)) return;
+    if (input.hasAttribute('aria-invalid')) clearFormError();
     settings[input.id] = input.valueAsNumber;
     render();
   });
-  input.addEventListener('blur', () => { input.value = settings[input.id]; });
 }
+wizard.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const next = currentPhase + 1;
+  const checks = next === phases.length ? phases.map((_, index) => index) : [currentPhase];
+  for (const index of checks) {
+    const invalid = invalidNumber(index);
+    if (!invalid) continue;
+    if (index !== currentPhase) enterPhase(index, { focus: false });
+    showFormError(invalid);
+    return;
+  }
+  furthestPhase = Math.max(furthestPhase, next);
+  enterPhase(next);
+});
+byId('previous-step').addEventListener('click', () => enterPhase(currentPhase - 1));
+byId('edit-answers').addEventListener('click', () => enterPhase(0));
+byId('brand-link').addEventListener('click', (event) => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  enterPhase(0);
+});
+phaseButtons.forEach((button) => button.addEventListener('click', () => {
+  const next = Number(button.dataset.phase);
+  if (next === currentPhase) return;
+  const invalid = next > currentPhase && invalidNumber(currentPhase);
+  if (invalid) showFormError(invalid);
+  else enterPhase(next);
+}));
 radios.forEach((radio) => radio.addEventListener('change', () => {
   settings.pattern = radio.value;
   render();
@@ -634,12 +729,14 @@ modes.forEach((radio) => radio.addEventListener('change', () => changeMode(radio
 presetButtons.forEach((button) => button.addEventListener('click', () => {
   settings = { ...presets[button.dataset.scenario] };
   syncInputs();
+  clearFormError();
   render();
 }));
 stepButtons.forEach((button) => button.addEventListener('click', () => {
   const { input, step } = button.dataset;
   settings[input] += Number(step);
   byId(input).value = settings[input];
+  if (byId(input).hasAttribute('aria-invalid')) clearFormError();
   render();
 }));
 stress.addEventListener('change', () => {
@@ -650,27 +747,16 @@ surge.addEventListener('change', () => {
   settings.surge = surge.checked;
   render();
 });
-byId('reset').addEventListener('click', () => {
-  settings = { ...defaults };
-  syncInputs();
-  render();
-});
-useStaffing.addEventListener('click', () => {
-  settings.desksB = result.staffing.desks;
-  byId('desksB').value = settings.desksB;
-  byId('desksB').focus({ preventScroll: true });
-  render();
-});
 byId('download').addEventListener('click', downloadBrief);
 byId('share').addEventListener('click', openShare);
 byId('copy-scenario').addEventListener('click', copyScenario);
-document.querySelectorAll('a[href^="#"]').forEach((link) => link.addEventListener('click', (event) => {
-  const destination = byId(link.hash.slice(1));
-  if (!destination) return;
-  event.preventDefault();
-  destination.focus({ preventScroll: true });
-  destination.scrollIntoView();
-}));
+forecastDetails.addEventListener('toggle', () => {
+  if (forecastDetails.open) resizeChart();
+  else {
+    stopReplay();
+    inspect(null);
+  }
+});
 byId('play').addEventListener('click', toggleReplay);
 timeline.addEventListener('input', () => {
   stopReplay();
@@ -731,6 +817,5 @@ reducedMotion.addEventListener('change', (event) => {
   stopReplay();
 });
 syncInputs();
-render(false);
 changeMode(modes.find((radio) => radio.checked).value, false);
-resizeChart();
+enterPhase(currentPhase, { focus: false });

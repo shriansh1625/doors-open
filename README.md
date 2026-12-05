@@ -1,16 +1,16 @@
 # Doors Open
 
-Doors Open helps meetup and campus-event organizers decide how many check-in desks to staff. Shape the arrival curve for a specific event, schedule an extra desk for the busiest part of the rush, and share an exact scenario with your crew.
+Doors Open guides meetup and campus-event organizers from a few practical questions to a check-in plan. Enter your turnout, arrival pattern, check-in speed, and staffing options. Get a recommendation in plain language, with the forecast and replay available for a closer look.
 
-![Doors Open comparing a custom arrival curve and a temporary surge desk against a permanent staffing plan.](preview.png)
+![Doors Open guides the organizer through the first question about guest turnout and the arrival window.](preview.png)
 
 ## Try it
 
 1. Open the [live demo](https://doors-open.synapsoullabs.tech/) or download the project and open `index.html` in a modern browser. The app requires no account.
-2. Start with Meetup, Conference, or Workshop, or set the turnout, arrival window, check-in time, and wait target. Choose a preset arrival pattern or use **Custom** to shift guests between six time blocks.
-3. Compare two permanent staffing plans. Turn on **Surge desk** to test one additional volunteer during a timed shift for Plan B.
-4. Play or scrub the queue replay, switch to **Wait times** to compare arrival periods, or turn on **Stress test** to model a busier day.
-5. Use **Share scenario** for a link that restores the active setup, or **Crew brief** for a text download. Scenario data lives in the link fragment and in the local browser.
+2. Enter the expected guests and arrival window, or choose a sample event. In the next step, pick an arrival pattern or use **Custom** to shape six time blocks.
+3. Enter the typical check-in time and the wait target for 9 in 10 guests. Compare two staffing plans, with an optional timed surge desk and busy-day stress test.
+4. Read the recommended staffing, the forecasted peak, and the difference between the plans. Expand **Explore the forecast and replay** for charts and the detailed comparison.
+5. Use **Edit answers** to revise the setup, **Share scenario** to open the same report on another device, or **Crew brief** to download a text plan. Scenario data lives in the link fragment and in the local browser.
 
 The built-in example simulates 240 guests, with 60% arriving in the first nine minutes. At a typical check-in time of 24 seconds, moving from two desks to four reduces the modeled 90th-percentile wait from **19.4 to 4.7 minutes**. The busy-day version needs **six desks** to meet the same five-minute target.
 
@@ -29,6 +29,6 @@ These are planning estimates based on synthetic guest behavior. The model assume
 
 The interface draws on event-night photography and gives queue data the visual hierarchy of a venue operations dashboard. The app uses browser-native animation, touch-friendly controls, and reduced-motion support. [Watermelon UI](https://registry.watermelon.sh/) · [Motion](https://motion.dev/docs/animate) · [Haikei](https://haikei.app/generators/)
 
-On phones, the bottom shortcuts jump between the forecast and event setup. Queue playback redraws only the moving playhead over the chart. If reduced motion is enabled, the interface skips decorative motion and replay advances in discrete steps.
+The progress steps let you revisit completed questions, and the planner remembers your place on the device. Queue playback redraws only the moving playhead over the chart. If reduced motion is enabled, the interface skips decorative motion and replay advances in discrete steps.
 
 The venue photograph was generated with the built-in ImageGen tool from a prompt for a candid evening tech meetup check-in in urban India, with warm coral and amber lighting, an orange doorway, and dark space for the heading. Space Grotesk is bundled under the SIL Open Font License. [Space Grotesk](https://fonts.google.com/specimen/Space+Grotesk)
