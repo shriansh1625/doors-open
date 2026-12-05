@@ -6,14 +6,23 @@ const inputs = Object.keys(limits).map(byId);
 const radios = [...document.querySelectorAll('[name="pattern"]')];
 const modes = [...document.querySelectorAll('[name="view"]')];
 const stepButtons = [...document.querySelectorAll('[data-step]')];
+const presetButtons = [...document.querySelectorAll('[data-scenario]')];
 const stress = byId('stress');
+const surge = byId('surge');
+const arrivalDesigner = byId('arrival-designer');
+const shareDialog = byId('share-dialog');
 const chart = byId('chart');
 const context = chart.getContext('2d');
 const tooltip = byId('tooltip');
 const useStaffing = byId('apply-staffing');
 const timeline = byId('timeline');
-const colors = { a: '#b23c59', b: '#116b52' };
-const fills = { a: '#bc3e5b27', b: '#10805d25' };
+const colors = { a: '#ff947d', b: '#80ebcd' };
+const fills = { a: ['#ff8c7660', '#f2685716'], b: ['#80ebcd4f', '#72debc12'] };
+const presets = {
+  meetup: { ...defaults },
+  conference: { ...defaults, guests: 480, window: 40, seconds: 28, desksA: 4, desksB: 7, surge: true, surgeStart: 2, surgeLength: 12 },
+  workshop: { ...defaults, pattern: 'late', guests: 75, window: 25, seconds: 30, target: 3, desksA: 1, desksB: 2 },
+};
 const storageKey = 'doors-open-v1';
 const formatNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -27,32 +36,101 @@ let inspection = null;
 let geometry;
 let chartSize;
 let queueSeries;
+let arrivalFrame = 0;
+const weightControls = defaults.weights.map((weight, index) => {
+  const column = document.createElement('label');
+  column.className = 'curve-control';
+  const share = document.createElement('span');
+  share.className = 'curve-share';
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.min = 0;
+  input.max = 10;
+  input.value = weight;
+  const caption = document.createElement('span');
+  caption.className = 'curve-caption';
+  column.append(share, input, caption);
+  byId('arrival-weights').append(column);
+  input.addEventListener('input', () => {
+    const weights = [...settings.weights];
+    weights[index] = input.valueAsNumber;
+    if (weights.every((value) => value === 0)) weights[index] = 1;
+    settings.weights = weights;
+    updateDesigner();
+    if (!arrivalFrame) arrivalFrame = requestAnimationFrame(() => {
+      arrivalFrame = 0;
+      render(false);
+    });
+  });
+  return { input, share, caption };
+});
 
 function validNumber(key, value) {
   const [min, max] = limits[key];
   return Number.isInteger(value) && value >= min && value <= max;
 }
 
-function readSettings() {
+function normalizeSettings(previous) {
   const saved = { ...defaults };
-  try {
-    const previous = JSON.parse(localStorage.getItem(storageKey));
-    if (!previous) return saved;
-    for (const key of Object.keys(limits)) {
-      if (validNumber(key, previous[key])) saved[key] = previous[key];
-    }
-    if (Object.hasOwn(patterns, previous.pattern)) saved.pattern = previous.pattern;
-    if (typeof previous.stress === 'boolean') saved.stress = previous.stress;
-  } catch {
-    // Private sessions can block access to browser storage.
+  if (!previous || typeof previous !== 'object') return saved;
+  for (const key of Object.keys(limits)) {
+    if (validNumber(key, previous[key])) saved[key] = previous[key];
   }
+  if (Object.hasOwn(patterns, previous.pattern)) saved.pattern = previous.pattern;
+  for (const key of ['stress', 'surge']) {
+    if (typeof previous[key] === 'boolean') saved[key] = previous[key];
+  }
+  if (Array.isArray(previous.weights) && previous.weights.length === defaults.weights.length
+    && previous.weights.every((value) => Number.isInteger(value) && value >= 0 && value <= 10)
+    && previous.weights.some((value) => value > 0)) saved.weights = previous.weights;
   return saved;
+}
+
+function readSettings() {
+  const shared = new URLSearchParams(location.hash.slice(1)).get('scenario');
+  if (shared && shared.length < 1000) {
+    try {
+      const entry = JSON.parse(shared);
+      if (entry?.version === 1) return normalizeSettings(entry.settings);
+    } catch {
+      // Corrupt or incompatible links fall back to the last local scenario.
+    }
+  }
+  try {
+    return normalizeSettings(JSON.parse(localStorage.getItem(storageKey)));
+  } catch {
+    return { ...defaults };
+  }
 }
 
 function syncInputs() {
   inputs.forEach((input) => { input.value = settings[input.id]; });
   radios.forEach((radio) => { radio.checked = radio.value === settings.pattern; });
   stress.checked = settings.stress;
+  surge.checked = settings.surge;
+}
+
+function updateDesigner() {
+  arrivalDesigner.hidden = settings.pattern !== 'custom';
+  if (arrivalDesigner.hidden) return;
+  const total = settings.weights.reduce((sum, weight) => sum + weight, 0);
+  const block = settings.window / settings.weights.length;
+  const exactShares = settings.weights.map((weight) => weight * 100 / total);
+  const wholeShares = exactShares.map(Math.floor);
+  const unassigned = 100 - wholeShares.reduce((sum, value) => sum + value, 0);
+  exactShares.map((share, index) => ({ index, remainder: share - wholeShares[index] }))
+    .sort((a, b) => b.remainder - a.remainder).slice(0, unassigned)
+    .forEach(({ index }) => { wholeShares[index]++; });
+  weightControls.forEach(({ input, share, caption }, index) => {
+    const percent = wholeShares[index];
+    const from = formatNumber.format(index * block);
+    const until = formatNumber.format((index + 1) * block);
+    input.value = settings.weights[index];
+    input.setAttribute('aria-label', `Arrivals from minute ${from} to ${until}`);
+    input.setAttribute('aria-valuetext', `${percent}% of guests`);
+    share.textContent = `${percent}%`;
+    caption.textContent = from;
+  });
 }
 
 function minutes(value) {
@@ -77,9 +155,27 @@ function staffingCopy() {
   };
   return {
     title: `Plan for ${desks(staffing.desks)}`,
-    detail: `Fewest desks that meet your ${target} target. Estimated P90 wait is ${minutes(staffing.p90)}.`,
+    detail: `Fewest permanent desks that meet your ${target} target. Estimated P90 wait is ${minutes(staffing.p90)}.`,
     buffer,
   };
+}
+
+function updateHighlights() {
+  const { planA, planB, staffing, maxDesks } = result;
+  const waitDifference = planA.p90 - planB.p90;
+  const queueDifference = planA.peak - planB.peak;
+  byId('highlight-wait-label').textContent = waitDifference >= 0 ? 'Wait time saved' : 'Extra wait in Plan B';
+  byId('highlight-wait').textContent = minutes(Math.abs(waitDifference));
+  byId('highlight-wait-detail').textContent = 'Plan B vs. Plan A · P90';
+  byId('highlight-queue').textContent = formatNumber.format(planB.peak);
+  byId('highlight-queue-detail').textContent = queueDifference === 0 ? 'Same peak as Plan A'
+    : `${formatNumber.format(Math.abs(queueDifference))} ${queueDifference > 0 ? 'fewer' : 'more'} than Plan A`;
+  byId('highlight-staff').textContent = staffing ? desks(staffing.desks) : `>${maxDesks} desks`;
+  byId('highlight-staff-detail').textContent = `For a ${minutes(settings.target)} P90 target`;
+  const active = JSON.stringify(settings);
+  presetButtons.forEach((button) => {
+    button.setAttribute('aria-pressed', String(active === JSON.stringify(presets[button.dataset.scenario])));
+  });
 }
 
 function animateForecast(element) {
@@ -105,7 +201,19 @@ function render(animate = true) {
     return points.sort(([first], [second]) => first - second);
   });
   byId('pattern-note').textContent = patterns[settings.pattern].note;
+  updateDesigner();
+  byId('surge-fields').hidden = !settings.surge;
+  byId('surge-key').hidden = !settings.surge;
+  byId('surge-insight').hidden = !settings.surge;
+  if (result.surgeImpact) {
+    const { guestsServed, waitSaved } = result.surgeImpact;
+    byId('surge-title').textContent = `Surge desk serves ${guestsServed} ${guestsServed === 1 ? 'guest' : 'guests'}`;
+    byId('surge-detail').textContent = waitSaved > 0
+      ? `Cuts Plan B’s 90th-percentile wait by ${minutes(waitSaved)} with ${minutes(settings.surgeLength)} of extra staffing.`
+      : 'This shift leaves the 90th-percentile wait unchanged. Try moving it closer to the queue peak.';
+  }
   byId('scenario-caption').textContent = `${formatNumber.format(result.effective.guests)} guests · ${minutes(settings.window)} arrival window${settings.stress ? ' · Stress test' : ''}`;
+  updateHighlights();
   for (const [side, plan] of [['a', result.planA], ['b', result.planB]]) {
     byId(`wait-${side}`).textContent = minutes(plan.p90);
     byId(`queue-${side}`).textContent = formatNumber.format(plan.peak);
@@ -119,7 +227,7 @@ function render(animate = true) {
   useStaffing.hidden = !result.staffing || result.staffing.desks === settings.desksB;
   const targetChip = byId('ticket-target');
   const onTarget = result.planB.p90 <= settings.target;
-  byId('ticket-plan').textContent = `Plan B · ${desks(settings.desksB)}`;
+  byId('ticket-plan').textContent = `Plan B · ${desks(settings.desksB)}${settings.surge ? ' + surge' : ''}`;
   byId('ticket-wait').textContent = minutes(result.planB.p90);
   targetChip.textContent = `${onTarget ? 'Meets' : 'Above'} ${minutes(settings.target)} target`;
   targetChip.dataset.state = onTarget ? 'on' : 'over';
@@ -139,6 +247,7 @@ function render(animate = true) {
   if (animate) {
     animateForecast(chart);
     animateForecast(byId('ticket-wait'));
+    animateForecast(byId('highlight-wait'));
   }
 }
 
@@ -168,7 +277,7 @@ function drawChart() {
   const step = queueView ? Math.max(1, Math.ceil(axisStep(peak))) : axisStep(peak);
   const range = queueView ? result.duration : settings.window;
   const axisLabel = (value) => `${formatNumber.format(value)}${queueView ? '' : 'm'}`;
-  context.font = '11px Segoe UI, system-ui, sans-serif';
+  context.font = '10px ui-monospace, Consolas, monospace';
   const top = 10;
   const bottom = height - 19;
   const left = Math.max(31, Math.ceil(context.measureText(axisLabel(step * 4)).width) + 10);
@@ -177,14 +286,20 @@ function drawChart() {
   const y = (value) => bottom - (value / (step * 4)) * (bottom - top);
   geometry = { left, right, range, x };
 
-  context.fillStyle = '#52635a';
+  if (result.surge && result.surge.start < range) {
+    const surgeX = x(result.surge.start);
+    context.fillStyle = '#efd08a29';
+    context.fillRect(surgeX, top, x(Math.min(range, result.surge.end)) - surgeX, bottom - top);
+  }
+
+  context.fillStyle = '#c8b8c5';
   context.lineWidth = 1;
   context.textAlign = 'right';
   context.textBaseline = 'middle';
   for (let tick = 0; tick <= 4; tick++) {
     const value = tick * step;
     const py = y(value);
-    context.strokeStyle = tick === 0 ? '#9bac9f' : '#e2ebe1';
+    context.strokeStyle = tick === 0 ? '#7d6977' : '#413541';
     context.beginPath();
     context.moveTo(left, py);
     context.lineTo(right, py);
@@ -199,7 +314,7 @@ function drawChart() {
 
   if (!queueView && inspection !== null) {
     const bin = result.bins[inspection];
-    context.fillStyle = '#e9f0e4';
+    context.fillStyle = '#d9b1e026';
     context.fillRect(x(bin.start), top, x(bin.end) - x(bin.start), bottom - top);
   }
 
@@ -212,7 +327,10 @@ function drawChart() {
       for (const [minute, value] of points) context.lineTo(x(minute), y(value));
       context.lineTo(right, bottom);
       context.closePath();
-      context.fillStyle = fills[side];
+      const gradient = context.createLinearGradient(0, top, 0, bottom);
+      gradient.addColorStop(0, fills[side][0]);
+      gradient.addColorStop(1, fills[side][1]);
+      context.fillStyle = gradient;
       context.fill();
     }
 
@@ -252,7 +370,7 @@ function drawChart() {
     context.beginPath();
     context.moveTo(cursor, top);
     context.lineTo(cursor, bottom);
-    context.strokeStyle = '#537362';
+    context.strokeStyle = '#a68ca1';
     context.lineWidth = 1;
     context.stroke();
     for (const [index, plan] of [result.planA, result.planB].entries()) {
@@ -385,12 +503,17 @@ function downloadBrief() {
     `${formatNumber.format(effective.seconds)} seconds typical check-in time per guest. One volunteer per desk.`,
     `Target. At least 9 in 10 guests wait ${minutes(settings.target)} or less.`, '',
   ];
+  if (settings.pattern === 'custom') {
+    const sum = settings.weights.reduce((total, value) => total + value, 0);
+    lines.push(`Arrival shares in six equal blocks: ${settings.weights.map((weight) => `${formatNumber.format(100 * weight / sum)}%`).join(', ')}`, '');
+  }
   for (const [label, plan] of [['A', planA], ['B', planB]]) {
     lines.push(`PLAN ${label} / ${desks(plan.desks).toUpperCase()}`,
       `90th-percentile wait: ${minutes(plan.p90)}`,
       `Peak queue: ${plan.peak} waiting${plan.peak > 0 ? ` at ${minutes(plan.peakTime)}` : ''}`,
       `Last check-in: ${minutes(plan.lastFinish)} after doors open`, '');
   }
+  if (result.surge) lines.push(`Plan B surge desk: ${minutes(result.surge.start)} to ${minutes(result.surge.end)} after doors open, serving ${planB.surgeServed} guests.`, '');
   lines.push('STAFFING ESTIMATE', `${title}. ${detail}`);
   if (buffer) lines.push(buffer);
   lines.push('', 'Planning estimates use synthetic guest arrivals and variable check-in times.', '');
@@ -403,6 +526,27 @@ function downloadBrief() {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   byId('download-status').textContent = 'Crew brief download started.';
+}
+
+function openShare() {
+  const url = new URL(location.href);
+  const shareSettings = new URLSearchParams({ scenario: JSON.stringify({ version: 1, settings }) });
+  url.hash = shareSettings.toString();
+  byId('share-url').value = url.href;
+  byId('copy-status').textContent = '';
+  shareDialog.showModal();
+}
+
+async function copyScenario() {
+  const field = byId('share-url');
+  try {
+    await navigator.clipboard.writeText(field.value);
+    byId('copy-status').textContent = 'Link copied.';
+  } catch {
+    field.focus();
+    field.select();
+    byId('copy-status').textContent = 'Link selected. Copy it from the field.';
+  }
 }
 
 for (const input of inputs) {
@@ -418,6 +562,11 @@ radios.forEach((radio) => radio.addEventListener('change', () => {
   render();
 }));
 modes.forEach((radio) => radio.addEventListener('change', () => changeMode(radio.value)));
+presetButtons.forEach((button) => button.addEventListener('click', () => {
+  settings = { ...presets[button.dataset.scenario] };
+  syncInputs();
+  render();
+}));
 stepButtons.forEach((button) => button.addEventListener('click', () => {
   const { input, step } = button.dataset;
   settings[input] += Number(step);
@@ -426,6 +575,10 @@ stepButtons.forEach((button) => button.addEventListener('click', () => {
 }));
 stress.addEventListener('change', () => {
   settings.stress = stress.checked;
+  render();
+});
+surge.addEventListener('change', () => {
+  settings.surge = surge.checked;
   render();
 });
 byId('reset').addEventListener('click', () => {
@@ -440,6 +593,15 @@ useStaffing.addEventListener('click', () => {
   render();
 });
 byId('download').addEventListener('click', downloadBrief);
+byId('share').addEventListener('click', openShare);
+byId('copy-scenario').addEventListener('click', copyScenario);
+document.querySelectorAll('a[href^="#"]').forEach((link) => link.addEventListener('click', (event) => {
+  const destination = byId(link.hash.slice(1));
+  if (!destination) return;
+  event.preventDefault();
+  destination.focus({ preventScroll: true });
+  destination.scrollIntoView();
+}));
 byId('play').addEventListener('click', toggleReplay);
 timeline.addEventListener('input', () => {
   stopReplay();
