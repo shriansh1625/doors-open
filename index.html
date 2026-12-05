@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="Model a meetup check-in rush, compare staffing plans, and give your volunteers a plan before doors open.">
-  <meta name="theme-color" content="#f7f5ee">
+  <meta name="theme-color" content="#f3f6ed">
   <title>Doors Open · Meetup Check-in Simulator</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="styles.css">
@@ -20,16 +20,18 @@
 
   <main class="shell">
     <section class="hero" aria-labelledby="headline">
+      <div class="hero-waves" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <div class="hero-copy">
         <p class="eyebrow"><span></span> Meetup check-in simulator</p>
-        <h1 id="headline">Beat the<br>check-in rush<span>.</span></h1>
-        <p>Try two staffing plans before your volunteers arrive.</p>
+        <h1 id="headline">Run the rush<span>.</span></h1>
+        <p>Rehearse check-in before your first guest arrives.</p>
+        <a class="forecast-link" href="#results-title">Explore the forecast <span aria-hidden="true">↓</span></a>
       </div>
-      <div class="door-art" aria-hidden="true">
-        <div class="art-grid"></div>
-        <div class="art-tracks"><i></i><i></i><i></i></div>
-        <div class="art-dots"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-        <div class="art-door"><i></i><i></i><i></i></div>
+      <div class="forecast-ticket">
+        <div class="ticket-top"><span id="ticket-plan"></span><span class="ticket-mark mark" aria-hidden="true"><i></i><i></i></span></div>
+        <p id="ticket-wait" class="ticket-number"></p>
+        <p class="ticket-caption">90th-percentile wait</p>
+        <div class="ticket-bottom"><span id="ticket-target" class="status-chip"></span></div>
       </div>
     </section>
 
@@ -54,35 +56,49 @@
         <fieldset class="staffing">
           <legend>Staffing plans <span>One volunteer per desk</span></legend>
           <div class="plan-grid">
-            <label class="plan plan-a"><span>Plan A <span class="sr-only">desks</span></span><span class="number"><input id="desksA" type="number" min="1" max="12" value="2" inputmode="numeric"><span aria-hidden="true">desks</span></span></label>
-            <label class="plan plan-b"><span>Plan B <span class="sr-only">desks</span></span><span class="number"><input id="desksB" type="number" min="1" max="12" value="4" inputmode="numeric"><span aria-hidden="true">desks</span></span></label>
+            <div class="plan plan-a"><label for="desksA">Plan A <span class="sr-only">desks</span></label><div class="stepper"><button type="button" data-input="desksA" data-step="-1" aria-label="Remove a desk from Plan A">−</button><input id="desksA" type="number" min="1" max="12" value="2" inputmode="numeric"><button type="button" data-input="desksA" data-step="1" aria-label="Add a desk to Plan A">+</button></div></div>
+            <div class="plan plan-b"><label for="desksB">Plan B <span class="sr-only">desks</span></label><div class="stepper"><button type="button" data-input="desksB" data-step="-1" aria-label="Remove a desk from Plan B">−</button><input id="desksB" type="number" min="1" max="12" value="4" inputmode="numeric"><button type="button" data-input="desksB" data-step="1" aria-label="Add a desk to Plan B">+</button></div></div>
           </div>
         </fieldset>
+        <label class="stress-control" for="stress">
+          <span><strong>Stress test</strong><small>20% more guests, 25% longer check-ins</small></span>
+          <input type="checkbox" id="stress" role="switch">
+          <span class="switch-track" aria-hidden="true"></span>
+        </label>
       </aside>
 
       <section class="card results" aria-labelledby="results-title">
         <div class="results-header">
-          <div><h2 id="results-title">How the line moves</h2><p>90th-percentile wait by arrival time</p></div>
-          <ul class="legend" aria-label="Chart legend"><li><i class="key key-a"></i>Plan A</li><li><i class="key key-b"></i>Plan B</li></ul>
+          <div><h2 id="results-title" tabindex="-1">Rush forecast</h2><p id="scenario-caption"></p></div>
+          <fieldset class="view-choice">
+            <legend class="sr-only">Chart view</legend>
+            <div class="patterns"><label><input type="radio" name="view" value="queue" checked><span>Queue replay</span></label><label><input type="radio" name="view" value="wait"><span>Wait times</span></label></div>
+          </fieldset>
         </div>
+        <div class="chart-top"><p id="chart-measure"></p><ul class="legend" aria-label="Chart legend"><li><i class="key key-a"></i>Plan A</li><li><i class="key key-b"></i>Plan B</li></ul></div>
         <div class="plot" id="plot">
           <canvas id="chart" tabindex="0" aria-label="Interactive chart comparing estimated wait times" aria-describedby="chart-help"></canvas>
           <div class="tooltip" id="tooltip" hidden aria-hidden="true"></div>
         </div>
-        <p class="chart-help" id="chart-help">Minutes since doors open <span>Hover, tap or use ← → to inspect</span></p>
+        <p class="chart-help" id="chart-help">Minutes since doors open <span>Tap, hover or use ← →</span></p>
         <div class="sr-only" id="chart-live" aria-live="polite"></div>
+        <div class="replay" id="replay">
+          <button type="button" id="play" class="play"><span id="play-icon" aria-hidden="true">▶</span><span id="play-text">Play rush</span></button>
+          <label class="scrub"><span id="elapsed">Doors open</span><input id="timeline" type="range" min="0" max="1" step="0.1" value="0" aria-label="Minutes since doors open"></label>
+          <div class="replay-counts" aria-label="Guests waiting at this time"><span class="count-a">A <strong id="replay-a">0</strong></span><span class="count-b">B <strong id="replay-b">0</strong></span><small>waiting</small></div>
+        </div>
         <table class="metrics">
           <caption class="sr-only">Comparison across all guests</caption>
           <thead><tr><th scope="col">Overall estimates</th><th scope="col"><i class="key key-a"></i>Plan A</th><th scope="col"><i class="key key-b"></i>Plan B</th></tr></thead>
           <tbody>
             <tr><th scope="row">90th-percentile wait <small>9 in 10 guests wait this long or less</small></th><td id="wait-a"></td><td id="wait-b"></td></tr>
-            <tr><th scope="row">Peak queue <small>Most guests waiting at once</small></th><td id="queue-a"></td><td id="queue-b"></td></tr>
+            <tr><th scope="row">Peak queue <small>Most guests waiting at once</small></th><td><span id="queue-a"></span><small id="peak-a"></small></td><td><span id="queue-b"></span><small id="peak-b"></small></td></tr>
             <tr><th scope="row">Last check-in <small>Time after doors open</small></th><td id="clear-a"></td><td id="clear-b"></td></tr>
           </tbody>
         </table>
         <div class="recommendation" aria-live="polite">
           <div class="rec-icon" aria-hidden="true">↗</div>
-          <div><p class="rec-label">Staffing estimate</p><h3 id="staff-title"></h3><p id="staff-detail"></p></div>
+          <div class="rec-copy"><p class="rec-label">Staffing estimate</p><h3 id="staff-title"></h3><p id="staff-detail"></p><p id="staff-buffer" class="staff-buffer"></p></div>
           <button type="button" class="text-button" id="apply-staffing" hidden>Use for Plan B</button>
         </div>
       </section>
@@ -91,7 +107,8 @@
     <details class="method">
       <summary>How the simulation works</summary>
       <p>Both plans simulate the same guests in one first-come, first-served line. Each free desk takes the next guest. Arrival patterns and check-in durations are synthetic and repeatable. Each guest takes roughly 65–135% of the check-in time you enter.</p>
-      <p>The chart groups guests by arrival time and shows the 90th-percentile wait within each group. The table and staffing estimate use the 90th percentile across all guests. Use measured timings from your own event if you have them.</p>
+      <p>Queue replay shows the number of guests still waiting at each point in time. Wait times groups guests by arrival time and shows the 90th-percentile wait for each group. The overall table and staffing estimate use the 90th percentile across all guests.</p>
+      <p>The stress test adds 20% more guests, rounded up, and makes check-ins take 25% longer. The staffing estimate tests up to 12 desks in each scenario.</p>
     </details>
   </main>
 </body>
