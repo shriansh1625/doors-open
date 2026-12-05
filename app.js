@@ -13,6 +13,9 @@ const arrivalDesigner = byId('arrival-designer');
 const shareDialog = byId('share-dialog');
 const chart = byId('chart');
 const context = chart.getContext('2d');
+const playhead = byId('playhead');
+const playheadContext = playhead.getContext('2d');
+const replayPanel = byId('replay');
 const tooltip = byId('tooltip');
 const useStaffing = byId('apply-staffing');
 const timeline = byId('timeline');
@@ -37,6 +40,10 @@ let geometry;
 let chartSize;
 let queueSeries;
 let arrivalFrame = 0;
+let plotVisible = false;
+let outgoingChart = null;
+let pointerFrame = 0;
+let latestPointer;
 const weightControls = defaults.weights.map((weight, index) => {
   const column = document.createElement('label');
   column.className = 'curve-control';
@@ -160,17 +167,17 @@ function staffingCopy() {
   };
 }
 
-function updateHighlights() {
+function updateHighlights(animate) {
   const { planA, planB, staffing, maxDesks } = result;
   const waitDifference = planA.p90 - planB.p90;
   const queueDifference = planA.peak - planB.peak;
   byId('highlight-wait-label').textContent = waitDifference >= 0 ? 'Wait time saved' : 'Extra wait in Plan B';
-  byId('highlight-wait').textContent = minutes(Math.abs(waitDifference));
+  setAnimatedText('highlight-wait', minutes(Math.abs(waitDifference)), animate);
   byId('highlight-wait-detail').textContent = 'Plan B vs. Plan A · P90';
-  byId('highlight-queue').textContent = formatNumber.format(planB.peak);
+  setAnimatedText('highlight-queue', formatNumber.format(planB.peak), animate, 42);
   byId('highlight-queue-detail').textContent = queueDifference === 0 ? 'Same peak as Plan A'
     : `${formatNumber.format(Math.abs(queueDifference))} ${queueDifference > 0 ? 'fewer' : 'more'} than Plan A`;
-  byId('highlight-staff').textContent = staffing ? desks(staffing.desks) : `>${maxDesks} desks`;
+  setAnimatedText('highlight-staff', staffing ? desks(staffing.desks) : `>${maxDesks} desks`, animate, 84);
   byId('highlight-staff-detail').textContent = `For a ${minutes(settings.target)} P90 target`;
   const active = JSON.stringify(settings);
   presetButtons.forEach((button) => {
@@ -178,16 +185,48 @@ function updateHighlights() {
   });
 }
 
-function animateForecast(element) {
-  if (reducedMotion.matches) return;
+function setAnimatedText(id, value, animate = false, delay = 0) {
+  const element = byId(id);
+  const next = String(value);
+  if (element.textContent === next) return;
+  element.textContent = next;
+  if (!animate || reducedMotion.matches) return;
   element.getAnimations().forEach((animation) => animation.cancel());
-  element.animate([{ opacity: 0.55, transform: 'translateY(3px)' }, { opacity: 1, transform: 'translateY(0)' }], {
-    duration: 250,
-    easing: 'cubic-bezier(.2,.72,.28,1)',
+  element.animate([{ opacity: .5, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }], {
+    duration: 260,
+    delay,
+    easing: 'cubic-bezier(.16,.8,.29,1)',
   });
 }
 
+function clearChartTransition() {
+  outgoingChart?.remove();
+  outgoingChart = null;
+}
+
+function captureChart(animate) {
+  clearChartTransition();
+  if (!animate || !plotVisible || reducedMotion.matches || !context || !chartSize) return null;
+  const ghost = document.createElement('canvas');
+  ghost.className = 'chart-layer chart-ghost';
+  ghost.setAttribute('aria-hidden', 'true');
+  ghost.width = chart.width;
+  ghost.height = chart.height;
+  ghost.getContext('2d').drawImage(chart, 0, 0);
+  return ghost;
+}
+
+function fadeChart(ghost) {
+  if (!ghost) return;
+  outgoingChart = ghost;
+  chart.after(ghost);
+  const motion = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 250, easing: 'ease-out' });
+  const remove = () => { if (outgoingChart === ghost) clearChartTransition(); };
+  motion.finished.then(remove, remove);
+}
+
 function render(animate = true) {
+  const ghost = captureChart(animate);
   stopReplay();
   result = compare(settings);
   queueSeries = ['planA', 'planB'].map((key) => {
@@ -213,7 +252,7 @@ function render(animate = true) {
       : 'This shift leaves the 90th-percentile wait unchanged. Try moving it closer to the queue peak.';
   }
   byId('scenario-caption').textContent = `${formatNumber.format(result.effective.guests)} guests · ${minutes(settings.window)} arrival window${settings.stress ? ' · Stress test' : ''}`;
-  updateHighlights();
+  updateHighlights(animate);
   for (const [side, plan] of [['a', result.planA], ['b', result.planB]]) {
     byId(`wait-${side}`).textContent = minutes(plan.p90);
     byId(`queue-${side}`).textContent = formatNumber.format(plan.peak);
@@ -228,7 +267,7 @@ function render(animate = true) {
   const targetChip = byId('ticket-target');
   const onTarget = result.planB.p90 <= settings.target;
   byId('ticket-plan').textContent = `Plan B · ${desks(settings.desksB)}${settings.surge ? ' + surge' : ''}`;
-  byId('ticket-wait').textContent = minutes(result.planB.p90);
+  setAnimatedText('ticket-wait', minutes(result.planB.p90), animate);
   targetChip.textContent = `${onTarget ? 'Meets' : 'Above'} ${minutes(settings.target)} target`;
   targetChip.dataset.state = onTarget ? 'on' : 'over';
   stepButtons.forEach((button) => {
@@ -243,12 +282,9 @@ function render(animate = true) {
   inspection = null;
   tooltip.hidden = true;
   timeline.max = result.duration;
+  drawChart();
   setTime(0);
-  if (animate) {
-    animateForecast(chart);
-    animateForecast(byId('ticket-wait'));
-    animateForecast(byId('highlight-wait'));
-  }
+  fadeChart(ghost);
 }
 
 function axisStep(peak) {
@@ -258,12 +294,15 @@ function axisStep(peak) {
 }
 
 function resizeChart() {
+  clearChartTransition();
   chartSize = chart.getBoundingClientRect();
   const ratio = Math.min(window.devicePixelRatio || 1, 2);
-  chart.width = Math.round(chartSize.width * ratio);
-  chart.height = Math.round(chartSize.height * ratio);
+  chart.width = playhead.width = Math.round(chartSize.width * ratio);
+  chart.height = playhead.height = Math.round(chartSize.height * ratio);
   context?.setTransform(ratio, 0, 0, ratio, 0, 0);
+  playheadContext?.setTransform(ratio, 0, 0, ratio, 0, 0);
   drawChart();
+  drawPlayhead();
   if (inspection !== null) showTooltip();
 }
 
@@ -284,7 +323,7 @@ function drawChart() {
   const right = width - 11;
   const x = (minute) => left + (minute / range) * (right - left);
   const y = (value) => bottom - (value / (step * 4)) * (bottom - top);
-  geometry = { left, right, range, x };
+  geometry = { left, right, top, bottom, range, x, y };
 
   if (result.surge && result.surge.start < range) {
     const surgeX = x(result.surge.start);
@@ -310,12 +349,6 @@ function drawChart() {
     const minute = tick * range / 4;
     context.textAlign = tick === 4 ? 'right' : 'center';
     context.fillText(formatNumber.format(minute), x(minute), bottom + 12);
-  }
-
-  if (!queueView && inspection !== null) {
-    const bin = result.bins[inspection];
-    context.fillStyle = '#d9b1e026';
-    context.fillRect(x(bin.start), top, x(bin.end) - x(bin.start), bottom - top);
   }
 
   const series = queueView ? queueSeries : ['a', 'b'].map((side) => result.bins.map((bin) => [(bin.start + bin.end) / 2, bin[side]]));
@@ -355,31 +388,57 @@ function drawChart() {
     context.setLineDash([]);
     context.fillStyle = colors[side];
     if (!queueView) {
-      points.forEach(([minute, value], bin) => {
+      points.forEach(([minute, value]) => {
         if (value === null) return;
         context.beginPath();
-        context.arc(x(minute), y(value), bin === inspection ? 4 : 2.4, 0, Math.PI * 2);
+        context.arc(x(minute), y(value), 2.4, 0, Math.PI * 2);
         context.fill();
       });
     }
   }
+}
 
+function drawPlayhead() {
+  if (!playheadContext || !geometry) return;
+  const cursorLayer = playheadContext;
+  const { left, right, top, bottom, x, y } = geometry;
+  cursorLayer.clearRect(0, 0, chartSize.width, chartSize.height);
+  const queueView = mode === 'queue';
+  if (!queueView && inspection === null) return;
+
+  let minute;
+  let values;
   if (queueView) {
-    const minute = inspection ?? time;
-    const cursor = x(minute);
-    context.beginPath();
-    context.moveTo(cursor, top);
-    context.lineTo(cursor, bottom);
-    context.strokeStyle = '#a68ca1';
-    context.lineWidth = 1;
-    context.stroke();
-    for (const [index, plan] of [result.planA, result.planB].entries()) {
-      context.beginPath();
-      context.arc(cursor, y(queueAt(plan.queue, minute)), 3.7, 0, Math.PI * 2);
-      context.fillStyle = index === 0 ? colors.a : colors.b;
-      context.fill();
-    }
+    minute = inspection ?? time;
+    values = [queueAt(result.planA.queue, minute), queueAt(result.planB.queue, minute)];
+  } else {
+    const bin = result.bins[inspection];
+    minute = (bin.start + bin.end) / 2;
+    values = [bin.a, bin.b];
+    cursorLayer.fillStyle = '#d9b1e025';
+    cursorLayer.fillRect(x(bin.start), top, x(bin.end) - x(bin.start), bottom - top);
   }
+  const cursor = x(minute);
+  if (queueView && playback && !reducedMotion.matches) {
+    cursorLayer.fillStyle = '#93f1d91e';
+    const trailStart = Math.max(left, cursor - 5);
+    cursorLayer.fillRect(trailStart, top, Math.min(right, cursor + 5) - trailStart, bottom - top);
+  }
+  cursorLayer.strokeStyle = '#c7b1c7';
+  cursorLayer.lineWidth = 1;
+  cursorLayer.beginPath();
+  cursorLayer.moveTo(cursor, top);
+  cursorLayer.lineTo(cursor, bottom);
+  cursorLayer.stroke();
+  values.forEach((value, index) => {
+    if (value === null) return;
+    cursorLayer.beginPath();
+    cursorLayer.arc(cursor, y(value), 4, 0, Math.PI * 2);
+    cursorLayer.fillStyle = index === 0 ? colors.a : colors.b;
+    cursorLayer.fill();
+    cursorLayer.strokeStyle = '#231924';
+    cursorLayer.stroke();
+  });
 }
 
 function showTooltip(announce = false) {
@@ -412,7 +471,8 @@ function showTooltip(announce = false) {
 
 function inspect(value, announce = false) {
   inspection = value;
-  drawChart();
+  if (inspection !== null) clearChartTransition();
+  drawPlayhead();
   showTooltip(announce);
 }
 
@@ -436,23 +496,27 @@ function inspectPointer(event, commit = false) {
 
 function setTime(nextTime) {
   time = Math.max(0, Math.min(result.duration, nextTime));
-  timeline.value = time;
+  const sliderTime = Math.round(time * 10) / 10;
+  if (timeline.valueAsNumber !== sliderTime) timeline.value = sliderTime;
   const elapsed = time === 0 ? 'Doors open' : `${minutes(time)} elapsed`;
   const countA = queueAt(result.planA.queue, time);
   const countB = queueAt(result.planB.queue, time);
-  byId('elapsed').textContent = elapsed;
-  byId('replay-a').textContent = countA;
-  byId('replay-b').textContent = countB;
-  timeline.setAttribute('aria-valuetext', `${elapsed}. Plan A: ${countA} waiting. Plan B: ${countB} waiting.`);
-  drawChart();
+  setAnimatedText('elapsed', elapsed);
+  setAnimatedText('replay-a', countA);
+  setAnimatedText('replay-b', countB);
+  const description = `${elapsed}. Plan A: ${countA} waiting. Plan B: ${countB} waiting.`;
+  if (timeline.getAttribute('aria-valuetext') !== description) timeline.setAttribute('aria-valuetext', description);
+  drawPlayhead();
 }
 
 function stopReplay() {
   if (!playback) return;
   cancelAnimationFrame(playback.frame);
   playback = null;
+  delete replayPanel.dataset.playing;
   byId('play-text').textContent = 'Play rush';
   byId('play-icon').textContent = '▶';
+  drawPlayhead();
 }
 
 function toggleReplay() {
@@ -460,6 +524,7 @@ function toggleReplay() {
     stopReplay();
     return;
   }
+  clearChartTransition();
   inspect(null);
   if (time >= result.duration) setTime(0);
   const startTime = time;
@@ -477,19 +542,22 @@ function toggleReplay() {
     else playback.frame = requestAnimationFrame(tick);
   }
   playback = { frame: requestAnimationFrame(tick) };
+  replayPanel.dataset.playing = 'true';
   byId('play-text').textContent = 'Pause';
   byId('play-icon').textContent = 'Ⅱ';
 }
 
 function changeMode(nextMode, animate = true) {
+  const ghost = captureChart(animate);
   stopReplay();
   mode = nextMode;
   const queueView = mode === 'queue';
-  byId('replay').hidden = !queueView;
+  replayPanel.hidden = !queueView;
   byId('chart-measure').textContent = queueView ? 'Guests waiting' : '90th-percentile wait by arrival';
   chart.setAttribute('aria-label', queueView ? 'Queue size for Plan A and Plan B' : 'Wait time for Plan A and Plan B');
+  drawChart();
   inspect(null);
-  if (animate) animateForecast(chart);
+  fadeChart(ghost);
 }
 
 function downloadBrief() {
@@ -529,6 +597,7 @@ function downloadBrief() {
 }
 
 function openShare() {
+  stopReplay();
   const url = new URL(location.href);
   const shareSettings = new URLSearchParams({ scenario: JSON.stringify({ version: 1, settings }) });
   url.hash = shareSettings.toString();
@@ -605,15 +674,37 @@ document.querySelectorAll('a[href^="#"]').forEach((link) => link.addEventListene
 byId('play').addEventListener('click', toggleReplay);
 timeline.addEventListener('input', () => {
   stopReplay();
+  clearChartTransition();
   inspection = null;
   tooltip.hidden = true;
   setTime(timeline.valueAsNumber);
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopReplay(); });
-chart.addEventListener('pointermove', inspectPointer);
-chart.addEventListener('click', (event) => inspectPointer(event, true));
-chart.addEventListener('pointerleave', (event) => { if (event.pointerType === 'mouse') inspect(null); });
-chart.addEventListener('blur', () => inspect(null));
+chart.addEventListener('pointermove', (event) => {
+  if (event.pointerType === 'touch' || playback) return;
+  latestPointer = event;
+  if (pointerFrame) return;
+  pointerFrame = requestAnimationFrame(() => {
+    pointerFrame = 0;
+    inspectPointer(latestPointer);
+  });
+});
+function cancelPointerFrame() {
+  if (pointerFrame) cancelAnimationFrame(pointerFrame);
+  pointerFrame = 0;
+}
+chart.addEventListener('click', (event) => {
+  cancelPointerFrame();
+  inspectPointer(event, true);
+});
+chart.addEventListener('pointerleave', (event) => {
+  cancelPointerFrame();
+  if (event.pointerType === 'mouse') inspect(null);
+});
+chart.addEventListener('blur', () => {
+  cancelPointerFrame();
+  inspect(null);
+});
 chart.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     inspect(null);
@@ -633,6 +724,12 @@ chart.addEventListener('keydown', (event) => {
   inspect(next, true);
 });
 new ResizeObserver(resizeChart).observe(chart);
+new IntersectionObserver(([entry]) => { plotVisible = entry.isIntersecting; }).observe(chart);
+reducedMotion.addEventListener('change', (event) => {
+  if (!event.matches) return;
+  clearChartTransition();
+  stopReplay();
+});
 syncInputs();
 render(false);
 changeMode(modes.find((radio) => radio.checked).value, false);

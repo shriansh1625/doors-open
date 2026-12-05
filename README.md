@@ -29,4 +29,6 @@ These are planning estimates based on synthetic guest behavior. The model assume
 
 The interface draws on event-night photography and gives queue data the visual hierarchy of a venue operations dashboard. The app uses browser-native animation, touch-friendly controls, and reduced-motion support. [Watermelon UI](https://registry.watermelon.sh/) · [Motion](https://motion.dev/docs/animate) · [Haikei](https://haikei.app/generators/)
 
+On phones, the bottom shortcuts jump between the forecast and event setup. Queue playback redraws only the moving playhead over the chart. If reduced motion is enabled, the interface skips decorative motion and replay advances in discrete steps.
+
 The venue photograph was generated with the built-in ImageGen tool from a prompt for a candid evening tech meetup check-in in urban India, with warm coral and amber lighting, an orange doorway, and dark space for the heading. Space Grotesk is bundled under the SIL Open Font License. [Space Grotesk](https://fonts.google.com/specimen/Space+Grotesk)

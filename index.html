@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="description" content="Model a meetup check-in rush, compare staffing plans, and give your volunteers a plan before doors open.">
   <meta name="theme-color" content="#141316">
   <title>Doors Open · Meetup Check-in Simulator</title>
@@ -66,6 +66,7 @@
           <div class="chart-top"><p id="chart-measure"></p><ul class="legend" aria-label="Chart legend"><li><i class="key key-a"></i>Plan A</li><li><i class="key key-b"></i>Plan B</li><li id="surge-key" hidden><i class="key key-surge"></i>Surge desk</li></ul></div>
           <div class="plot" id="plot">
             <canvas id="chart" tabindex="0" aria-label="Interactive chart comparing estimated wait times" aria-describedby="chart-help"></canvas>
+            <canvas class="chart-layer playhead" id="playhead" aria-hidden="true"></canvas>
             <div class="tooltip" id="tooltip" hidden aria-hidden="true"></div>
           </div>
           <p class="chart-help" id="chart-help">Minutes since doors open <span>Tap, hover or use ← →</span></p>
@@ -150,6 +151,10 @@
       <p>A surge desk starts new check-ins only during its scheduled shift and finishes any guest already in service. The staffing estimate counts permanent desks. Share links encode the scenario in the link itself.</p>
     </details>
   </main>
+  <nav class="mobile-nav" aria-label="Simulator shortcuts">
+    <a href="#results-title"><span aria-hidden="true">↗</span> Forecast</a>
+    <a href="#setup-title"><span aria-hidden="true">☷</span> Event setup</a>
+  </nav>
   <dialog class="share-dialog" id="share-dialog" aria-labelledby="share-title">
     <form method="dialog">
       <div class="setup-heading"><h2 id="share-title">Share this scenario</h2><button class="text-button close-share" value="close" aria-label="Close share dialog">×</button></div>
