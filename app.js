@@ -35,6 +35,7 @@ const forecastDetails = byId('forecast-details');
 const phases = [...wizard.querySelectorAll('[data-question]')];
 const phaseButtons = [...document.querySelectorAll('[data-phase]')];
 const formError = byId('form-error');
+const compactView = matchMedia('(max-width: 710px)');
 
 const sharedSettings = readSharedSettings();
 let settings = sharedSettings ?? readSettings();
@@ -52,6 +53,7 @@ let plotVisible = false;
 let outgoingChart = null;
 let pointerFrame = 0;
 let latestPointer;
+let phaseAnimations = [];
 const weightControls = defaults.weights.map((weight, index) => {
   const column = document.createElement('label');
   column.className = 'curve-control';
@@ -218,7 +220,9 @@ function updateOutcome() {
 }
 
 function enterPhase(next, { focus = true } = {}) {
+  const forward = next >= currentPhase;
   stopReplay();
+  stopPhaseMotion();
   clearFormError();
   currentPhase = next;
   const onReport = next === phases.length;
@@ -230,17 +234,45 @@ function enterPhase(next, { focus = true } = {}) {
     button.disabled = index > furthestPhase;
     if (index === next) button.setAttribute('aria-current', 'step');
     else button.removeAttribute('aria-current');
-    button.dataset.done = String(index < furthestPhase && index !== next);
+    const completed = index < furthestPhase && index !== next;
+    button.dataset.done = String(completed);
+    button.querySelector('.step-number').textContent = completed ? '✓' : String(index + 1);
   });
   byId('phase-status').textContent = onReport ? '' : `Step ${next + 1} of ${phases.length}`;
+  byId('phase-fill').style.transform = `scaleX(${Math.min(next + 1, phases.length) / phases.length})`;
   byId('previous-step').hidden = next === 0;
   byId('continue-label').textContent = next === phases.length - 1 ? 'See my check-in plan' : 'Continue';
   render();
   if (focus) {
     const heading = onReport ? byId('results-title') : phases[next].querySelector('h2');
     heading.focus({ preventScroll: true });
-    heading.scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+    const viewport = window.visualViewport;
+    const visibleTop = viewport?.offsetTop ?? 0;
+    const visibleBottom = visibleTop + (viewport?.height ?? window.innerHeight);
+    const rect = heading.getBoundingClientRect();
+    if (rect.top < visibleTop + 8 || rect.bottom > visibleBottom - 32) {
+      (onReport ? report : wizard).scrollIntoView({ block: 'start', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+    }
+    playPhaseMotion(onReport, forward);
   }
+}
+
+function stopPhaseMotion() {
+  phaseAnimations.forEach((animation) => animation.cancel());
+  phaseAnimations = [];
+}
+
+function playPhaseMotion(onReport, forward) {
+  if (reducedMotion.matches) return;
+  const direction = forward ? 1 : -1;
+  const targets = onReport
+    ? [...report.querySelectorAll('.report-intro, .story-steps, .report-buttons')]
+    : [phases[currentPhase]];
+  const offset = onReport || compactView.matches ? `translateY(${direction * 7}px)` : `translateX(${direction * 14}px)`;
+  phaseAnimations = targets.map((target, index) => target.animate([
+    { opacity: .26, transform: offset },
+    { opacity: 1, transform: 'translate(0, 0)' },
+  ], { duration: 250, delay: index * 38, easing: 'cubic-bezier(.2,.76,.28,1)', fill: 'backwards' }));
 }
 
 function clearFormError() {
@@ -813,6 +845,7 @@ new ResizeObserver(resizeChart).observe(chart);
 new IntersectionObserver(([entry]) => { plotVisible = entry.isIntersecting; }).observe(chart);
 reducedMotion.addEventListener('change', (event) => {
   if (!event.matches) return;
+  stopPhaseMotion();
   clearChartTransition();
   stopReplay();
 });
