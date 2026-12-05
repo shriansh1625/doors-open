@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Model a meetup check-in rush, compare staffing plans, and give your volunteers a plan before doors open.">
+  <meta name="theme-color" content="#f7f5ee">
+  <title>Doors Open · Meetup Check-in Simulator</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script src="model.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top shell">
+    <a class="brand" href="./index.html" aria-label="Doors Open home"><span class="mark" aria-hidden="true"><i></i><i></i></span>Doors Open<span class="brand-dot">.</span></a>
+    <button class="export" id="download" type="button">Download crew brief <span aria-hidden="true">↓</span></button>
+    <span class="sr-only" id="download-status" role="status"></span>
+  </header>
+
+  <main class="shell">
+    <section class="hero" aria-labelledby="headline">
+      <div class="hero-copy">
+        <p class="eyebrow"><span></span> Meetup check-in simulator</p>
+        <h1 id="headline">Beat the<br>check-in rush<span>.</span></h1>
+        <p>Try two staffing plans before your volunteers arrive.</p>
+      </div>
+      <div class="door-art" aria-hidden="true">
+        <div class="art-grid"></div>
+        <div class="art-tracks"><i></i><i></i><i></i></div>
+        <div class="art-dots"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="art-door"><i></i><i></i><i></i></div>
+      </div>
+    </section>
+
+    <div class="workspace">
+      <aside class="card setup" aria-labelledby="setup-title">
+        <div class="setup-heading"><h2 id="setup-title">Event setup</h2><button type="button" class="text-button" id="reset">Reset</button></div>
+        <fieldset>
+          <legend>Arrival pattern</legend>
+          <div class="patterns">
+            <label><input type="radio" name="pattern" value="early" checked><span>Early rush</span></label>
+            <label><input type="radio" name="pattern" value="steady"><span>Steady</span></label>
+            <label><input type="radio" name="pattern" value="late"><span>Late rush</span></label>
+          </div>
+          <p class="field-help" id="pattern-note">60% arrive in the first 30% of the window.</p>
+        </fieldset>
+        <div class="fields">
+          <label>Expected guests<span class="number"><input id="guests" type="number" min="1" max="1500" value="240" inputmode="numeric"><span aria-hidden="true">people</span></span></label>
+          <label>Arrival window <span class="sr-only">in minutes</span><span class="number"><input id="window" type="number" min="5" max="120" value="30" inputmode="numeric"><span aria-hidden="true">min</span></span></label>
+          <label>Check-in per guest <span class="sr-only">in seconds</span><span class="number"><input id="seconds" type="number" min="5" max="180" value="24" inputmode="numeric"><span aria-hidden="true">sec</span></span></label>
+          <label>P90 wait target <span class="sr-only">in minutes</span><span class="number"><input id="target" type="number" min="1" max="60" value="5" inputmode="numeric"><span aria-hidden="true">min</span></span></label>
+        </div>
+        <fieldset class="staffing">
+          <legend>Staffing plans <span>One volunteer per desk</span></legend>
+          <div class="plan-grid">
+            <label class="plan plan-a"><span>Plan A <span class="sr-only">desks</span></span><span class="number"><input id="desksA" type="number" min="1" max="12" value="2" inputmode="numeric"><span aria-hidden="true">desks</span></span></label>
+            <label class="plan plan-b"><span>Plan B <span class="sr-only">desks</span></span><span class="number"><input id="desksB" type="number" min="1" max="12" value="4" inputmode="numeric"><span aria-hidden="true">desks</span></span></label>
+          </div>
+        </fieldset>
+      </aside>
+
+      <section class="card results" aria-labelledby="results-title">
+        <div class="results-header">
+          <div><h2 id="results-title">How the line moves</h2><p>90th-percentile wait by arrival time</p></div>
+          <ul class="legend" aria-label="Chart legend"><li><i class="key key-a"></i>Plan A</li><li><i class="key key-b"></i>Plan B</li></ul>
+        </div>
+        <div class="plot" id="plot">
+          <canvas id="chart" tabindex="0" aria-label="Interactive chart comparing estimated wait times" aria-describedby="chart-help"></canvas>
+          <div class="tooltip" id="tooltip" hidden aria-hidden="true"></div>
+        </div>
+        <p class="chart-help" id="chart-help">Minutes since doors open <span>Hover, tap or use ← → to inspect</span></p>
+        <div class="sr-only" id="chart-live" aria-live="polite"></div>
+        <table class="metrics">
+          <caption class="sr-only">Comparison across all guests</caption>
+          <thead><tr><th scope="col">Overall estimates</th><th scope="col"><i class="key key-a"></i>Plan A</th><th scope="col"><i class="key key-b"></i>Plan B</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">90th-percentile wait <small>9 in 10 guests wait this long or less</small></th><td id="wait-a"></td><td id="wait-b"></td></tr>
+            <tr><th scope="row">Peak queue <small>Most guests waiting at once</small></th><td id="queue-a"></td><td id="queue-b"></td></tr>
+            <tr><th scope="row">Last check-in <small>Time after doors open</small></th><td id="clear-a"></td><td id="clear-b"></td></tr>
+          </tbody>
+        </table>
+        <div class="recommendation" aria-live="polite">
+          <div class="rec-icon" aria-hidden="true">↗</div>
+          <div><p class="rec-label">Staffing estimate</p><h3 id="staff-title"></h3><p id="staff-detail"></p></div>
+          <button type="button" class="text-button" id="apply-staffing" hidden>Use for Plan B</button>
+        </div>
+      </section>
+    </div>
+
+    <details class="method">
+      <summary>How the simulation works</summary>
+      <p>Both plans simulate the same guests in one first-come, first-served line. Each free desk takes the next guest. Arrival patterns and check-in durations are synthetic and repeatable. Each guest takes roughly 65–135% of the check-in time you enter.</p>
+      <p>The chart groups guests by arrival time and shows the 90th-percentile wait within each group. The table and staffing estimate use the 90th percentile across all guests. Use measured timings from your own event if you have them.</p>
+    </details>
+  </main>
+</body>
+</html>
