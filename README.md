@@ -1,34 +1,48 @@
 # Doors Open
 
-Doors Open guides meetup and campus-event organizers from a few practical questions to a check-in plan. Enter your turnout, arrival pattern, check-in speed, and staffing options. Get a recommendation in plain language, with the forecast and replay available for a closer look.
+Plan your event’s check-in before the first guest arrives. Doors Open guides you through four short steps, compares two staffing plans, and tells you how many volunteers to schedule and when to expect the longest line.
 
-![Doors Open guides the organizer through the first question about guest turnout and the arrival window.](preview.png)
+**[Open the live planner ↗](https://doors-open.synapsoullabs.tech/)** · Works on phones and desktops · No account required
 
-## Try it
+![The first Doors Open question asks for the expected turnout and arrival window.](preview.png)
 
-1. Open the [live demo](https://doors-open.synapsoullabs.tech/) or download the project and open `index.html` in a modern browser. The app requires no account.
-2. Enter the expected guests and arrival window, or choose a sample event. In the next step, pick an arrival pattern or use **Custom** to shape six time blocks.
-3. Enter the typical check-in time and the wait target for 9 in 10 guests. Compare two staffing plans, with an optional timed surge desk and busy-day stress test.
-4. Read the recommended staffing, the forecasted peak, and the difference between the plans. Expand **Explore the forecast and replay** for charts and the detailed comparison.
-5. Use **Edit answers** to revise the setup, **Share scenario** to open the same report on another device, or **Crew brief** to download a text plan. Scenario data lives in the link fragment and in the local browser.
+## Try the 240-guest meetup
 
-The built-in example simulates 240 guests, with 60% arriving in the first nine minutes. At a typical check-in time of 24 seconds, moving from two desks to four reduces the modeled 90th-percentile wait from **19.4 to 4.7 minutes**. The busy-day version needs **six desks** to meet the same five-minute target.
+Open **Try a sample event** and choose **Meetup**. Keep the presets as you go through **Guests → Arrivals → Check-in → Staffing**, then select **See my check-in plan**.
 
-## The model
+In this example, 60% of guests arrive in the first nine minutes, and each check-in typically takes 24 seconds. The goal is for at least 9 in 10 guests to wait five minutes or less.
 
-- One first-come, first-served queue feeds all desks. A guest starts service as soon as the next desk is free.
-- Early and late rush patterns concentrate 60% of guests into the first or last 30% of the arrival window. The steady pattern spaces arrivals evenly.
-- A fixed seed assigns repeatable check-in durations between roughly 65% and 135% of the typical time. Both plans use the same arrivals and durations.
-- The 90th percentile (P90) is the wait that at least 90% of simulated guests experience or beat. The chart calculates it within each arrival interval. Staffing is based on P90 across the entire event and searches one to twelve desks.
-- Queue counts come from exact arrival and service-start timestamps. The curve samples those counts for display, and includes each plan’s exact peak. The stress test adds 20% more guests, rounded up, and increases service times by 25%.
-- A surge desk starts service only during its planned shift and completes any check-in it has already started. Its impact compares Plan B with the same permanent desk count and the same guests. The staffing estimate continues to count permanent desks.
+| Modeled outcome | Plan A · 2 desks | Plan B · 4 desks |
+| --- | ---: | ---: |
+| 90th-percentile wait (P90) | 19.4 min | 4.7 min |
+| Largest number of people waiting | 99 | 55 |
 
-These are planning estimates based on synthetic guest behavior. The model assumes desks stay open and serve at the same speed throughout the window. Settings are saved in the browser when local storage is available. The app makes no network requests.
+The report recommends **four desks** for this scenario. It also tells you to expect the longest line about **nine minutes after doors open** with that plan. Turn on **Stress test** to see why the same wait target calls for **six desks** when more guests arrive and check-in slows down.
 
-## Design
+## Plan your own event
 
-The interface draws on event-night photography and gives queue data the visual hierarchy of a venue operations dashboard. The app uses browser-native animation, touch-friendly controls, and reduced-motion support. [Watermelon UI](https://registry.watermelon.sh/) · [Motion](https://motion.dev/docs/animate) · [Haikei](https://haikei.app/generators/)
+1. **Describe the crowd.** Enter turnout and the arrival window, then choose an early rush, a steady flow, a late rush, or a custom six-block arrival pattern.
+2. **Compare staffing.** Set a typical check-in time and a wait target. Compare two desk counts, give Plan B a timed surge desk, or test what happens with 20% more guests and 25% longer check-ins.
+3. **Review the recommendation.** See how many volunteers to assign, when the line is expected to peak, and what changes between plans. Open **Explore the forecast and replay** to see how the queue builds and clears.
+4. **Brief the crew.** Download a plain-text **Crew brief** or use **Share scenario** to send a link that reopens the same setup.
 
-The progress steps let you revisit completed questions, and the planner remembers your place on the device. Queue playback redraws only the moving playhead over the chart. If reduced motion is enabled, the interface skips decorative motion and replay advances in discrete steps.
+## How the simulation works
 
-The venue photograph was generated with the built-in ImageGen tool from a prompt for a candid evening tech meetup check-in in urban India, with warm coral and amber lighting, an orange doorway, and dark space for the heading. Space Grotesk is bundled under the SIL Open Font License. [Space Grotesk](https://fonts.google.com/specimen/Space+Grotesk)
+Both plans serve the same simulated guests in one first-come, first-served line. Each desk uses one volunteer. A fixed seed varies individual check-in times around the typical time so the comparison is repeatable. A surge desk accepts new guests during its scheduled shift and finishes any check-in already underway.
+
+The recommendation searches for the fewest permanent desks, from one to twelve, that meet the event-wide wait target. It uses the 90th-percentile wait (P90). At least 9 in 10 simulated guests wait that long or less. Arrival and service assumptions determine the results, so use them as estimates when planning staffing.
+
+## Run locally
+
+```bash
+git clone https://github.com/shriansh1625/doors-open.git
+cd doors-open
+```
+
+Open `index.html` in a modern browser. The app runs offline with the included files and requires no build step, server, or API key. It saves progress on your device when browser storage is available and puts shared scenarios in the link fragment.
+
+## Design credits
+
+The guided interface uses browser-native transitions, touch-friendly controls, and reduced-motion support. Design references include [Watermelon UI](https://registry.watermelon.sh/), [Motion](https://motion.dev/docs/animate), and [Haikei](https://haikei.app/generators/).
+
+The venue artwork was generated with ImageGen. Space Grotesk is bundled under the [SIL Open Font License](FONT-LICENSE.txt).
